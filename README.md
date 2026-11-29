@@ -40,13 +40,15 @@ podman run --rm --device /dev/bus/usb localhost/same-receiver:latest scan_noaa 3
 | `SAME_DATA_DIR` | `/data` | Clips and spool |
 | `SAME_TEST_INPUT` | | Raw s16le 48 kHz mono file to decode instead of the radio |
 | `SAME_LOG_LEVEL` | `INFO` | `DEBUG` shows rtl_fm output |
+| `SAME_STALL_TIMEOUT` | `15` | Seconds without audio before the watchdog restarts rtl_fm and samedec (0 = off) |
+| `SAME_MAX_STALLS` | `5` | Stalls in a row before the receiver exits so systemd/Podman restarts the container (0 = never) |
 
 ### MQTT topics
 
 | Topic | Retained | Payload |
 |---|---|---|
 | `same/<id>/availability` | yes | `online` / `offline` (last will) |
-| `same/<id>/status` | yes | JSON: `schema_version`, frequency, audio level (dBFS), clipping %, last header, restarts, uptime |
+| `same/<id>/status` | yes | JSON: `schema_version`, frequency, audio level (dBFS), clipping %, last header, restarts, watchdog stalls, last audio time, uptime |
 | `same/<id>/alert` | no, QoS 1 | JSON per alert, twice: `phase: start` right after the header, `phase: complete` with `clip_url` after the end-of-message |
 
 Alert JSON fields: `schema_version` (1), `type` (`alert`), `alert_id`, `phase`, `header`, `header_hash`, `originator_code`, `originator`, `event_code`, `event`, `significance` (T/S/E/A/W), `significance_level` (0 Test … 4 Warning), `locations` (FIPS list), `issued`, `expires`, `national`, `received`, `receiver_id`, `frequency_mhz`, `clip_url`, `clip_duration`.

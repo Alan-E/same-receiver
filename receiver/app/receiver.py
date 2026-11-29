@@ -8,6 +8,10 @@ Pipeline: rtl_fm (or a test file) -> level meter -> samedec -> on_alert.py.
 - Alert clips are served over HTTP at /clips/<alert_id>.mp3.
 - Receiver health (audio level, last header, restarts) is published as a
   retained status message.
+- A watchdog restarts the pipeline when no audio arrives for
+  SAME_STALL_TIMEOUT seconds (a wedged dongle can stop sending samples
+  without rtl_fm exiting), and exits after repeated stalls so the container
+  is restarted with a fresh USB handle.
 
 No filtering happens here: every decoded header is published. Filtering
 by county and event belongs to the Home Assistant integration.
@@ -30,7 +34,7 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 # MQTT message format version; see the spec in the ha-same-alerts repo.
 SCHEMA_VERSION = 1
 RATE = 48000
@@ -38,6 +42,7 @@ CHUNK_BYTES = RATE // 20 * 2  # 50 ms of s16 mono
 LEVEL_WINDOW_S = 10
 STATUS_INTERVAL_S = 60
 CLIP_NAME = re.compile(r"^[0-9TZ]+-[0-9a-f]{8}\.mp3$")
+HEALTHY_RUN_S = 300       # a pipeline that ran this long resets the stall streak
 
 log = logging.getLogger("same-receiver")
 
@@ -88,6 +93,8 @@ class Config:
         self.clip_base_url = env("SAME_CLIP_BASE_URL",
                                  "http://%s:%d/clips" % (socket.getfqdn(), self.http_port)).rstrip("/")
         self.retention_days = float(env("SAME_CLIP_RETENTION_DAYS", "30"))
+        self.stall_timeout = float(env("SAME_STALL_TIMEOUT", "15"))  # 0 = watchdog off
+        self.max_stalls = int(env("SAME_MAX_STALLS", "5"))           # in a row, then exit
 
     def topic(self, leaf):
         return "%s/%s/%s" % (self.prefix, self.receiver_id, leaf)
@@ -99,6 +106,12 @@ class Receiver:
         self.stop = threading.Event()
         self.started = time.time()
         self.restarts = 0
+        self.stalls = 0
+        self.stall_streak = 0
+        self.exit_code = 0
+        self.pumping = False
+        self.last_audio = self.pump_started = time.monotonic()
+        self.last_audio_at = None
         self.last_header = None
         self.last_header_at = None
         self.last_eom_at = None
@@ -147,6 +160,8 @@ class Receiver:
                 "last_header_at": self.last_header_at,
                 "last_eom_at": self.last_eom_at,
                 "pipeline_restarts": self.restarts,
+                "pipeline_stalls": self.stalls,
+                "last_audio_at": self.last_audio_at,
                 "uptime_s": int(time.time() - self.started),
                 "clip_base_url": self.cfg.clip_base_url,
                 "updated": utcnow(),
@@ -228,12 +243,29 @@ class Receiver:
                 p.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 p.kill()
+        # Close pipes now, so a killed samedec doesn't leave a broken-pipe flush for GC to report.
+        for p in self.procs:
+            for stream in (p.stdin, p.stdout, p.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
 
     def _pump(self, src, dst):
+        self.last_audio = self.pump_started = time.monotonic()
+        self.pumping = True  # the watchdog only acts while audio should be flowing
+        try:
+            self._pump_loop(src, dst)
+        finally:
+            self.pumping = False
+
+    def _pump_loop(self, src, dst):
         sq_sum = 0.0
         n = 0
         clipped = 0
         window_start = time.time()
+        last_stamp = 0.0
         while not self.stop.is_set():
             data = src.read(CHUNK_BYTES)
             if not data:
@@ -248,6 +280,14 @@ class Receiver:
             except (BrokenPipeError, OSError):
                 log.warning("samedec input closed")
                 return
+            # Counts as audio only once samedec took it and it is not digital silence.
+            if any(samples):
+                now = time.monotonic()
+                self.last_audio = now
+                if now - last_stamp >= 1:
+                    last_stamp = now
+                    with self.lock:
+                        self.last_audio_at = utcnow()
             if time.time() - window_start >= LEVEL_WINDOW_S and n:
                 rms = math.sqrt(sq_sum / n) / 32768.0
                 with self.lock:
@@ -275,6 +315,35 @@ class Receiver:
             if line:
                 log.debug("%s: %s", name, line)
 
+    def watchdog_loop(self):
+        """Kill a pipeline that stopped delivering audio; pipeline_loop restarts it."""
+        timeout = self.cfg.stall_timeout
+        if timeout <= 0 or self.cfg.test_input:
+            return
+        while not self.stop.wait(1):
+            if not self.pumping:
+                continue
+            now = time.monotonic()
+            silent = now - self.last_audio
+            if silent < timeout:
+                if self.stall_streak and now - self.pump_started > HEALTHY_RUN_S:
+                    with self.lock:
+                        self.stall_streak = 0
+                continue
+            with self.lock:
+                self.stalls += 1
+                self.stall_streak += 1
+                streak = self.stall_streak
+            log.error("no audio for %.0f s; restarting pipeline (stall %d in a row)", silent, streak)
+            for p in self.procs:
+                if p.poll() is None:
+                    p.kill()
+            self.last_audio = time.monotonic()
+            if self.cfg.max_stalls > 0 and streak >= self.cfg.max_stalls:
+                log.error("%d stalls in a row; exiting so the container restarts", streak)
+                self.exit_code = 1
+                self.stop.set()
+
     def pipeline_loop(self):
         backoff = 2
         while not self.stop.is_set():
@@ -287,7 +356,7 @@ class Receiver:
                 break
             with self.lock:
                 self.restarts += 1
-            if time.time() - started > 300:
+            if time.time() - started > HEALTHY_RUN_S:
                 backoff = 2
             log.warning("pipeline stopped; restarting in %d s", backoff)
             self.stop.wait(backoff)
@@ -353,7 +422,7 @@ class Receiver:
         self.mqtt.connect_async(self.cfg.mqtt_host, self.cfg.mqtt_port, keepalive=60)
         self.mqtt.loop_start()
         srv = self.http_server()
-        for target in (self.spool_loop, self.housekeeping_loop):
+        for target in (self.spool_loop, self.housekeeping_loop, self.watchdog_loop):
             threading.Thread(target=target, daemon=True).start()
         pipeline = threading.Thread(target=self.pipeline_loop, daemon=True)
         pipeline.start()
@@ -376,6 +445,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: receiver.stop.set())
     signal.signal(signal.SIGINT, lambda *_: receiver.stop.set())
     receiver.run()
+    sys.exit(receiver.exit_code)
 
 
 if __name__ == "__main__":
