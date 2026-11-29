@@ -1,0 +1,5 @@
+*.mp3
+*.wav
+*.raw
+receiver/samedec
+__pycache__/

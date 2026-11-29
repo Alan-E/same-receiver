@@ -1,0 +1,6 @@
+# SAME receiver test image: rtl-sdr + samedec + audio tools
+FROM registry.fedoraproject.org/fedora:44
+RUN dnf -y install rtl-sdr sox lame python3 && dnf clean all
+# samedec 0.4.2 prebuilt x86_64 binary from github.com/cbs228/sameold releases
+# sha256 355168cf3658d73c4363d94d8652da7821f0f282f67ec7ec3cb0cf24a36e206e
+COPY samedec /usr/local/bin/samedec
