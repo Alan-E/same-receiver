@@ -1,4 +1,4 @@
-# same-receiver (private, in development)
+# same-receiver (in development)
 
 Off-air NOAA Weather Radio SAME alert receiver. RTL-SDR → `rtl_fm` → `samedec`; publishes every decoded alert to MQTT and saves the alert's voice audio as an MP3 served over HTTP.
 
