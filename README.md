@@ -11,7 +11,7 @@ Not a certified weather radio receiver. Keep at least one other way to receive a
 
 ## Setup
 
-**New here? Follow the step-by-step [setup guide](docs/setup.md)**: hardware, Linux host, frequency scan, MQTT, the service, checks and troubleshooting. The sections below are reference.
+**New here? Follow the step-by-step [setup guide](docs/setup.md)**: hardware, Linux host, frequency scan, MQTT, the service, checks and troubleshooting. Both guides (receiver and Home Assistant) are also in one printable PDF: [docs/SAME-Setup-Guides.pdf](docs/SAME-Setup-Guides.pdf). The sections below are reference.
 
 ## Receiver
 
