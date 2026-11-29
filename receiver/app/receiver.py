@@ -30,7 +30,9 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
+# MQTT message format version; see the spec in the ha-same-alerts repo.
+SCHEMA_VERSION = 1
 RATE = 48000
 CHUNK_BYTES = RATE // 20 * 2  # 50 ms of s16 mono
 LEVEL_WINDOW_S = 10
@@ -133,6 +135,7 @@ class Receiver:
     def publish_status(self):
         with self.lock:
             status = {
+                "schema_version": SCHEMA_VERSION,
                 "receiver_id": self.cfg.receiver_id,
                 "version": VERSION,
                 "frequency_mhz": self.cfg.freq_mhz,
@@ -166,6 +169,7 @@ class Receiver:
             log.error("bad spool file %s: %s; moving aside", path.name, exc)
             path.rename(path.with_suffix(".bad"))
             return True
+        event["schema_version"] = SCHEMA_VERSION
         event["type"] = "alert"
         event["receiver_id"] = self.cfg.receiver_id
         event["frequency_mhz"] = self.cfg.freq_mhz

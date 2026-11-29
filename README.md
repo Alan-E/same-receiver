@@ -1,10 +1,11 @@
-# ha-same-alerts (private, in development)
+# same-receiver (private, in development)
 
-Off-air NOAA Weather Radio SAME alerts for Home Assistant.
+Off-air NOAA Weather Radio SAME alert receiver. RTL-SDR → `rtl_fm` → `samedec`; publishes every decoded alert to MQTT and saves the alert's voice audio as an MP3 served over HTTP.
 
-- **receiver/**: container app. RTL-SDR → `rtl_fm` → `samedec`; publishes every decoded alert to MQTT and saves the alert's voice audio as an MP3 served over HTTP.
-- **custom_components/same_alerts/**: HACS integration (not written yet). Filter by FIPS county code and event type, entities for active alerts, audio clip links. A blueprint sends phone notifications (Watch = normal, Warning = critical).
-- **tools/**: `gen_same.py` generates synthetic SAME alerts for testing.
+It is the reference receiver for the **ha-same-alerts** Home Assistant integration (separate repo), which does the filtering by county and event and the notifications. Any receiver that publishes the same MQTT messages works with that integration; the message format (schema version 1) is specified in ha-same-alerts `docs/mqtt-schema.md`.
+
+- **receiver/**: the container app.
+- **tools/**: `gen_same.py` generates synthetic SAME audio for testing the decoder.
 
 Not a certified weather radio receiver. Keep at least one other way to receive alerts.
 
@@ -45,10 +46,10 @@ podman run --rm --device /dev/bus/usb localhost/same-receiver:latest scan_noaa 3
 | Topic | Retained | Payload |
 |---|---|---|
 | `same/<id>/availability` | yes | `online` / `offline` (last will) |
-| `same/<id>/status` | yes | JSON: frequency, audio level (dBFS), clipping %, last header, restarts, uptime |
+| `same/<id>/status` | yes | JSON: `schema_version`, frequency, audio level (dBFS), clipping %, last header, restarts, uptime |
 | `same/<id>/alert` | no, QoS 1 | JSON per alert, twice: `phase: start` right after the header, `phase: complete` with `clip_url` after the end-of-message |
 
-Alert JSON fields: `alert_id`, `phase`, `header`, `header_hash`, `originator_code`, `originator`, `event_code`, `event`, `significance` (T/S/E/A/W), `significance_level` (0 Test … 4 Warning), `locations` (FIPS list), `issued`, `expires`, `national`, `received`, `receiver_id`, `frequency_mhz`, `clip_url`, `clip_duration`.
+Alert JSON fields: `schema_version` (1), `type` (`alert`), `alert_id`, `phase`, `header`, `header_hash`, `originator_code`, `originator`, `event_code`, `event`, `significance` (T/S/E/A/W), `significance_level` (0 Test … 4 Warning), `locations` (FIPS list), `issued`, `expires`, `national`, `received`, `receiver_id`, `frequency_mhz`, `clip_url`, `clip_duration`.
 
 Alerts are written to a spool directory first and only deleted after the broker acknowledges them, so nothing is lost while the broker is down.
 
