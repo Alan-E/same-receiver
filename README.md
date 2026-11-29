@@ -9,6 +9,10 @@ It is the reference receiver for the **ha-same-alerts** Home Assistant integrati
 
 Not a certified weather radio receiver. Keep at least one other way to receive alerts.
 
+## Setup
+
+**New here? Follow the step-by-step [setup guide](docs/setup.md)**: hardware, Linux host, frequency scan, MQTT, the service, checks and troubleshooting. The sections below are reference.
+
 ## Receiver
 
 ### Find your frequency
