@@ -1,0 +1,30 @@
+# Example Podman quadlet: /etc/containers/systemd/same-receiver.container
+# Then: systemctl daemon-reload && systemctl start same-receiver
+[Unit]
+Description=SAME weather radio receiver
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=localhost/same-receiver:latest
+ContainerName=same-receiver
+AddDevice=/dev/bus/usb
+Volume=/opt/same/data:/data:Z
+# Password file readable only by root on the host, mounted read-only.
+Volume=/opt/same/mqtt_password:/run/secrets/mqtt_password:ro,Z
+PublishPort=8765:8765
+Environment=SAME_FREQ=162.400
+Environment=SAME_GAIN=auto
+Environment=SAME_DEVICE=0
+Environment=SAME_RECEIVER_ID=same
+Environment=MQTT_HOST=host.containers.internal
+Environment=MQTT_USER=same
+Environment=MQTT_PASSWORD_FILE=/run/secrets/mqtt_password
+Environment=SAME_CLIP_BASE_URL=http://receiver.example:8765/clips
+
+[Service]
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

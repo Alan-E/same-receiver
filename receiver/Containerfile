@@ -1,6 +1,21 @@
-# SAME receiver test image: rtl-sdr + samedec + audio tools
+# SAME weather radio receiver: rtl_fm -> samedec -> MQTT + MP3 clips
 FROM registry.fedoraproject.org/fedora:44
-RUN dnf -y install rtl-sdr sox lame python3 && dnf clean all
-# samedec 0.4.2 prebuilt x86_64 binary from github.com/cbs228/sameold releases
-# sha256 355168cf3658d73c4363d94d8652da7821f0f282f67ec7ec3cb0cf24a36e206e
-COPY samedec /usr/local/bin/samedec
+
+RUN dnf -y install rtl-sdr lame python3 python3-paho-mqtt && dnf clean all
+
+# samedec prebuilt binary from https://github.com/cbs228/sameold (MIT/Apache-2.0)
+ARG SAMEDEC_VERSION=0.4.2
+ARG SAMEDEC_SHA256=355168cf3658d73c4363d94d8652da7821f0f282f67ec7ec3cb0cf24a36e206e
+RUN curl -fsSL -o /usr/local/bin/samedec \
+      "https://github.com/cbs228/sameold/releases/download/samedec-${SAMEDEC_VERSION}/samedec-x86_64-unknown-linux-gnu" \
+ && echo "${SAMEDEC_SHA256}  /usr/local/bin/samedec" | sha256sum -c - \
+ && chmod 755 /usr/local/bin/samedec
+
+COPY app/ /app/
+COPY tools/scan_noaa.sh /usr/local/bin/scan_noaa
+RUN chmod 755 /usr/local/bin/scan_noaa /app/*.py
+
+VOLUME /data
+EXPOSE 8765
+ENV PYTHONUNBUFFERED=1
+CMD ["python3", "/app/receiver.py"]

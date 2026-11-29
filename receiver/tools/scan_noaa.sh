@@ -2,11 +2,11 @@
 # Scan the 7 NOAA Weather Radio channels and print signal over noise floor.
 # Usage: scan_noaa.sh [gain]
 GAIN=${1:-36.4}
-rtl_power -f 162.375M:162.575M:2.5k -g "$GAIN" -i 10 -1 /tmp/scan.csv 2>/dev/null
+rtl_power -f 162.375M:162.575M:2.5k -g "$GAIN" -i 10 -1 /tmp/noaa-scan.csv 2>/dev/null
 python3 - <<'PY'
 import csv, statistics
 bins = []
-for r in csv.reader(open("/tmp/scan.csv")):
+for r in csv.reader(open("/tmp/noaa-scan.csv")):
     lo, step = float(r[2]), float(r[4])
     bins += [(lo + i * step, float(v)) for i, v in enumerate(r[6:])]
 floor = statistics.median(v for _, v in bins)
