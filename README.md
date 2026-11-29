@@ -68,3 +68,7 @@ podman build -t localhost/same-receiver:latest receiver/
 ```
 
 Credits: decoding by [samedec / sameold](https://github.com/cbs228/sameold) (MIT/Apache-2.0).
+
+## License
+
+MIT, see [LICENSE](LICENSE). The container image downloads [samedec](https://github.com/cbs228/sameold) (MIT/Apache-2.0) at build time.
