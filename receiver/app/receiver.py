@@ -34,7 +34,7 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 # MQTT message format version; see the spec in the ha-same-alerts repo.
 SCHEMA_VERSION = 1
 RATE = 48000
@@ -43,6 +43,7 @@ LEVEL_WINDOW_S = 10
 STATUS_INTERVAL_S = 60
 CLIP_NAME = re.compile(r"^[0-9TZ]+-[0-9a-f]{8}\.mp3$")
 HEALTHY_RUN_S = 300       # a pipeline that ran this long resets the stall streak
+PART_MAX_AGE_S = 86400    # unfinished .part clips older than this are removed
 
 log = logging.getLogger("same-receiver")
 
@@ -373,9 +374,15 @@ class Receiver:
                 last_purge = time.time()
 
     def purge_clips(self):
+        now = time.time()
+        # Unfinished recordings (receiver stopped mid-alert) are never renamed to .mp3.
+        for part in self.cfg.clip_dir.glob("*.mp3.part"):
+            if part.stat().st_mtime < now - PART_MAX_AGE_S:
+                log.info("removing unfinished clip %s", part.name)
+                part.unlink(missing_ok=True)
         if self.cfg.retention_days <= 0:
             return
-        cutoff = time.time() - self.cfg.retention_days * 86400
+        cutoff = now - self.cfg.retention_days * 86400
         for clip in self.cfg.clip_dir.glob("*.mp3"):
             if clip.stat().st_mtime < cutoff:
                 log.info("purging old clip %s", clip.name)

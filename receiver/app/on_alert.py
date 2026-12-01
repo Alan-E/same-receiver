@@ -3,8 +3,12 @@
 
 samedec passes the decoded header in SAMEDEC_* environment variables and
 streams the message audio on stdin until the end-of-message (NNNN). This
-script must start reading stdin at once, or it blocks the decoder, so the
-MP3 encoder starts before anything else.
+script must start reading stdin at once, or it blocks the decoder, so it
+starts copying the audio to the MP3 encoder before anything else.
+
+A recording stops at SAME_CLIP_MAX_SECONDS (default 300, 0 = no limit), in
+case the end-of-message is missed. The rest of the audio is read and
+discarded until samedec closes stdin, so the decoder is never blocked.
 
 It writes two JSON events into the spool directory for receiver.py to
 publish: "start" right after the header, and "complete" once the clip is
@@ -16,10 +20,38 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 CLIP_BITRATE_KBPS = 48
+READ_BYTES = 65536
+
+
+def feed(src, lame, limit_bytes, state):
+    """Copy the alert audio to the encoder until EOF or the length limit, then drain."""
+    sent = 0
+    try:
+        while True:
+            chunk = src.read1(READ_BYTES) if hasattr(src, "read1") else src.read(READ_BYTES)
+            if not chunk:
+                break
+            if limit_bytes and sent + len(chunk) >= limit_bytes:
+                lame.stdin.write(chunk[:limit_bytes - sent])
+                state["capped"] = True
+                break
+            lame.stdin.write(chunk)
+            sent += len(chunk)
+    except (BrokenPipeError, OSError):
+        state["encoder_gone"] = True
+    finally:
+        try:
+            lame.stdin.close()
+        except OSError:
+            pass
+    # Keep reading so samedec never blocks on a full pipe.
+    while src.read(READ_BYTES):
+        pass
 
 
 def iso(ts):
@@ -50,13 +82,22 @@ def main():
     part = clips / (alert_id + ".mp3.part")
     final = clips / (alert_id + ".mp3")
 
-    # Start the encoder first; it inherits our stdin (the alert audio).
+    try:
+        max_s = float(os.environ.get("SAME_CLIP_MAX_SECONDS", "300"))
+    except ValueError:
+        max_s = 300.0
+    limit_bytes = int(max_s * rate) * 2 if max_s > 0 else 0  # s16 mono
+
+    # Start the encoder and the copy thread first: samedec is waiting on us.
     lame = subprocess.Popen(
         ["lame", "--quiet", "-r", "-s", "%g" % (rate / 1000.0), "--bitwidth", "16",
          "--signed", "--little-endian", "-m", "m", "-b", str(CLIP_BITRATE_KBPS),
          "-", str(part)],
-        stdin=None,
+        stdin=subprocess.PIPE,
     )
+    state = {}
+    feeder = threading.Thread(target=feed, args=(sys.stdin.buffer, lame, limit_bytes, state), daemon=True)
+    feeder.start()
 
     sig_num = os.environ.get("SAMEDEC_SIG_NUM", "")
     base = {
@@ -88,8 +129,11 @@ def main():
         print("on_alert: lame exited %s, no clip saved" % rc, file=sys.stderr)
         part.unlink(missing_ok=True)
 
+    if state.get("capped"):
+        print("on_alert: recording stopped at the %g s limit" % max_s, file=sys.stderr)
     write_event(spool, 2, alert_id, dict(base, phase="complete", clip_file=clip_file,
                                          clip_duration=duration))
+    feeder.join()  # drain until samedec closes stdin
 
 
 if __name__ == "__main__":

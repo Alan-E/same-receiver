@@ -41,6 +41,7 @@ podman run --rm --device /dev/bus/usb localhost/same-receiver:latest scan_noaa 3
 | `SAME_HTTP_PORT` | `8765` | Clip server port |
 | `SAME_CLIP_BASE_URL` | `http://<hostname>:8765/clips` | URL Home Assistant uses to fetch clips |
 | `SAME_CLIP_RETENTION_DAYS` | `30` | Delete clips older than this (0 = keep) |
+| `SAME_CLIP_MAX_SECONDS` | `300` | Longest recording per alert, in case the end-of-message is missed (0 = no limit) |
 | `SAME_DATA_DIR` | `/data` | Clips and spool |
 | `SAME_TEST_INPUT` | | Raw s16le 48 kHz mono file to decode instead of the radio |
 | `SAME_LOG_LEVEL` | `INFO` | `DEBUG` shows rtl_fm output |
@@ -56,6 +57,8 @@ podman run --rm --device /dev/bus/usb localhost/same-receiver:latest scan_noaa 3
 | `same/<id>/alert` | no, QoS 1 | JSON per alert, twice: `phase: start` right after the header, `phase: complete` with `clip_url` after the end-of-message |
 
 Alert JSON fields: `schema_version` (1), `type` (`alert`), `alert_id`, `phase`, `header`, `header_hash`, `originator_code`, `originator`, `event_code`, `event`, `significance` (T/S/E/A/W), `significance_level` (0 Test … 4 Warning), `locations` (FIPS list), `issued`, `expires`, `national`, `received`, `receiver_id`, `frequency_mhz`, `clip_url`, `clip_duration`.
+
+Unfinished recordings (`.mp3.part`, left if the receiver stops mid-alert) are removed after a day.
 
 Alerts are written to a spool directory first and only deleted after the broker acknowledges them, so nothing is lost while the broker is down.
 
