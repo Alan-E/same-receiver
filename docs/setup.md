@@ -189,6 +189,13 @@ Change these lines to match your setup:
 
 Leave `SAME_GAIN=auto` for now. Save the file (in nano: Ctrl+O, Enter, Ctrl+X). All settings are listed in the [README](../README.md#settings-environment-variables).
 
+**Alert recordings** are managed for you, but two optional settings control them (add the line to the `[Container]` section to change one):
+
+| Line | Default | What it does |
+|---|---|---|
+| `Environment=SAME_CLIP_RETENTION_DAYS=30` | 30 days | Recordings older than this are deleted (`0` keeps them forever). Unfinished recordings left by a restart mid-alert are always removed after a day. |
+| `Environment=SAME_CLIP_MAX_SECONDS=300` | 5 minutes | The longest one recording can run, in case the station's end-of-message is missed. Real alert messages are much shorter. `0` = no limit. |
+
 **Open the clip port in the firewall** so Home Assistant can fetch the audio (Fedora uses firewalld):
 
 ```sh
@@ -223,7 +230,7 @@ sudo journalctl -u same-receiver -f
 Within a few seconds you should see lines like:
 
 ```
-same-receiver 0.3.0: id=same freq=162.4000M gain=auto source=rtl_fm
+same-receiver 0.3.1: id=same freq=162.4000M gain=auto source=rtl_fm
 MQTT connected to 192.168.1.10:1883
 ```
 
