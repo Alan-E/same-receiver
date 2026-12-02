@@ -189,12 +189,13 @@ Change these lines to match your setup:
 
 Leave `SAME_GAIN=auto` for now. Save the file (in nano: Ctrl+O, Enter, Ctrl+X). All settings are listed in the [README](../README.md#settings-environment-variables).
 
-**Alert recordings** are managed for you, but two optional settings control them (add the line to the `[Container]` section to change one):
+**Alert recordings** are managed for you, but three optional settings control them (add the line to the `[Container]` section to change one):
 
 | Line | Default | What it does |
 |---|---|---|
 | `Environment=SAME_CLIP_RETENTION_DAYS=30` | 30 days | Recordings older than this are deleted (`0` keeps them forever). Unfinished recordings left by a restart mid-alert are always removed after a day. |
 | `Environment=SAME_CLIP_MAX_SECONDS=300` | 5 minutes | The longest one recording can run, in case the station's end-of-message is missed. Real alert messages are much shorter. `0` = no limit. |
+| `Environment=SAME_CLIP_LOWPASS_HZ=4000` | 4000 Hz | Sounds above this are filtered out of recordings. The station's voice is below it; above it is only hiss, which is loud when the signal is weak. `0` = no filter. |
 
 **Open the clip port in the firewall** so Home Assistant can fetch the audio (Fedora uses firewalld):
 
@@ -230,7 +231,7 @@ sudo journalctl -u same-receiver -f
 Within a few seconds you should see lines like:
 
 ```
-same-receiver 0.3.1: id=same freq=162.4000M gain=auto source=rtl_fm
+same-receiver 0.3.2: id=same freq=162.4000M gain=auto source=rtl_fm
 MQTT connected to 192.168.1.10:1883
 ```
 
@@ -257,7 +258,7 @@ mosquitto_sub -h <broker IP> -u same -P '<password>' -t 'same/#' -v
 
 You should see `same/same/availability online` and a `same/same/status` JSON message, which repeats every 60 seconds. The status includes `audio_level_dbfs`; for reference, a working install with a good signal reads about −26 dBFS. If `audio_clipping_pct` is above 0, lower the gain (see below).
 
-**Signal level and gain.** With `auto`, the dongle sets its own gain, which works for most people. If the status shows clipping, or decoding is unreliable, try a fixed gain in the service file, for example `Environment=SAME_GAIN=36.4`, then:
+**Signal level and gain.** With `auto`, the dongle sets its own gain, which works for most people. If the status shows clipping, or decoding is unreliable, try a fixed gain in the service file, for example `Environment=SAME_GAIN=36.4`. A fixed gain can also help if alert recordings sound noisy or garbled; on one install, `40` gave cleaner audio than `auto`. Then:
 
 ```sh
 sudo systemctl daemon-reload

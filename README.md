@@ -42,6 +42,7 @@ podman run --rm --device /dev/bus/usb localhost/same-receiver:latest scan_noaa 3
 | `SAME_CLIP_BASE_URL` | `http://<hostname>:8765/clips` | URL Home Assistant uses to fetch clips |
 | `SAME_CLIP_RETENTION_DAYS` | `30` | Delete clips older than this (0 = keep) |
 | `SAME_CLIP_MAX_SECONDS` | `300` | Longest recording per alert, in case the end-of-message is missed (0 = no limit) |
+| `SAME_CLIP_LOWPASS_HZ` | `4000` | Filter hiss above this frequency out of recordings (0 = no filter) |
 | `SAME_DATA_DIR` | `/data` | Clips and spool |
 | `SAME_TEST_INPUT` | | Raw s16le 48 kHz mono file to decode instead of the radio |
 | `SAME_LOG_LEVEL` | `INFO` | `DEBUG` shows rtl_fm output |

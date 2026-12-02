@@ -10,6 +10,10 @@ A recording stops at SAME_CLIP_MAX_SECONDS (default 300, 0 = no limit), in
 case the end-of-message is missed. The rest of the audio is read and
 discarded until samedec closes stdin, so the decoder is never blocked.
 
+Frequencies above SAME_CLIP_LOWPASS_HZ (default 4000, 0 = off) are filtered
+out of the clip. Weather radio voice audio sits below that, so above it there
+is only receiver hiss, which is loud when the signal is weak.
+
 It writes two JSON events into the spool directory for receiver.py to
 publish: "start" right after the header, and "complete" once the clip is
 saved.
@@ -87,12 +91,17 @@ def main():
     except ValueError:
         max_s = 300.0
     limit_bytes = int(max_s * rate) * 2 if max_s > 0 else 0  # s16 mono
+    try:
+        lowpass_hz = float(os.environ.get("SAME_CLIP_LOWPASS_HZ", "4000"))
+    except ValueError:
+        lowpass_hz = 4000.0
+    filter_args = ["--lowpass", "%g" % (lowpass_hz / 1000.0)] if lowpass_hz > 0 else []
 
     # Start the encoder and the copy thread first: samedec is waiting on us.
     lame = subprocess.Popen(
         ["lame", "--quiet", "-r", "-s", "%g" % (rate / 1000.0), "--bitwidth", "16",
          "--signed", "--little-endian", "-m", "m", "-b", str(CLIP_BITRATE_KBPS),
-         "-", str(part)],
+         *filter_args, "-", str(part)],
         stdin=subprocess.PIPE,
     )
     state = {}
