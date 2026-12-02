@@ -155,7 +155,10 @@ Create a user for the receiver that may publish to `same/#` (or your own topic p
 
 ```
 topic same/# in 1
+topic same/+/set/# out 1
 ```
+
+The second line carries the **Receiver gain** setting from Home Assistant back to the receiver. The bridge's user on this broker needs permission to write `same/+/set/#`, and the receiver's user to read it.
 
 ### Save the password for the receiver
 
@@ -231,7 +234,7 @@ sudo journalctl -u same-receiver -f
 Within a few seconds you should see lines like:
 
 ```
-same-receiver 0.3.2: id=same freq=162.4000M gain=auto source=rtl_fm
+same-receiver 0.4.0: id=same freq=162.4000M gain=auto source=rtl_fm
 MQTT connected to 192.168.1.10:1883
 ```
 
@@ -258,7 +261,7 @@ mosquitto_sub -h <broker IP> -u same -P '<password>' -t 'same/#' -v
 
 You should see `same/same/availability online` and a `same/same/status` JSON message, which repeats every 60 seconds. The status includes `audio_level_dbfs`; for reference, a working install with a good signal reads about −26 dBFS. If `audio_clipping_pct` is above 0, lower the gain (see below).
 
-**Signal level and gain.** With `auto`, the dongle sets its own gain, which works for most people. If the status shows clipping, or decoding is unreliable, try a fixed gain in the service file, for example `Environment=SAME_GAIN=36.4`. A fixed gain can also help if alert recordings sound noisy or garbled; on one install, `40` gave cleaner audio than `auto`. Then:
+**Signal level and gain.** With `auto`, the dongle sets its own gain, which works for most people. If the status shows clipping, or decoding is unreliable, change the gain. A fixed gain can also help if alert recordings sound noisy or garbled; on one install, `40` gave cleaner audio than `auto`. The easy way is the **Receiver gain** setting in Home Assistant (on the receiver's device, once the integration is set up): it restarts the radio with the new gain and the receiver remembers it. Or set it in the service file, for example `Environment=SAME_GAIN=36.4` (a gain set from Home Assistant takes priority; to undo that, delete `/opt/same/data/settings.json`), then:
 
 ```sh
 sudo systemctl daemon-reload

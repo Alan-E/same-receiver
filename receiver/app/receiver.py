@@ -8,6 +8,10 @@ Pipeline: rtl_fm (or a test file) -> level meter -> samedec -> on_alert.py.
 - Alert clips are served over HTTP at /clips/<alert_id>.mp3.
 - Receiver health (audio level, last header, restarts) is published as a
   retained status message.
+- Home Assistant can change the tuner gain by publishing "auto" or a dB
+  value to <prefix>/<id>/set/gain. The value is saved in the data directory
+  (it then overrides SAME_GAIN) and the radio restarts with it, after any
+  alert being received has finished.
 - A watchdog restarts the pipeline when no audio arrives for
   SAME_STALL_TIMEOUT seconds (a wedged dongle can stop sending samples
   without rtl_fm exiting), and exits after repeated stalls so the container
@@ -34,7 +38,7 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
-VERSION = "0.3.2"
+VERSION = "0.4.0"
 # MQTT message format version; see the spec in the ha-same-alerts repo.
 SCHEMA_VERSION = 1
 RATE = 48000
@@ -44,6 +48,12 @@ STATUS_INTERVAL_S = 60
 CLIP_NAME = re.compile(r"^[0-9TZ]+-[0-9a-f]{8}\.mp3$")
 HEALTHY_RUN_S = 300       # a pipeline that ran this long resets the stall streak
 PART_MAX_AGE_S = 86400    # unfinished .part clips older than this are removed
+GAIN_CHANGE_WAIT_S = 300  # longest a gain change waits for an alert in progress to end
+# Gain steps of the R820T/R828D tuners in most RTL-SDR dongles (RTL-SDR Blog V3/V4 too).
+# rtl_fm itself then picks the nearest step its tuner supports.
+GAIN_STEPS = [0.0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4,
+              28.0, 29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48.0, 49.6]
+GAIN_OPTIONS = ["auto"] + ["%.1f" % g for g in GAIN_STEPS]
 
 log = logging.getLogger("same-receiver")
 
@@ -59,6 +69,20 @@ def env(name, default=None, required=False):
 
 def utcnow():
     return datetime.datetime.now(tz=datetime.timezone.utc).isoformat()
+
+
+def normalize_gain(raw):
+    """'auto', or a dB value rounded to the nearest tuner step ('40' -> '40.2'); None if invalid."""
+    s = str(raw).strip().lower()
+    if s == "auto":
+        return "auto"
+    try:
+        db = float(s)
+    except ValueError:
+        return None
+    if math.isnan(db) or not 0 <= db <= 60:
+        return None
+    return "%.1f" % min(GAIN_STEPS, key=lambda g: abs(g - db))
 
 
 def normalize_freq(raw):
@@ -77,7 +101,9 @@ class Config:
         self.test_input = env("SAME_TEST_INPUT")
         freq = env("SAME_FREQ", required=not self.test_input) or "162.400"
         self.freq_arg, self.freq_mhz = normalize_freq(freq)
-        self.gain = env("SAME_GAIN", "auto")
+        self.gain = normalize_gain(env("SAME_GAIN", "auto"))
+        if self.gain is None:
+            sys.exit("SAME_GAIN must be auto or a number of dB")
         self.ppm = env("SAME_PPM", "0")
         self.device = env("SAME_DEVICE", "0")
         self.receiver_id = re.sub(r"[^a-z0-9_]", "_", env("SAME_RECEIVER_ID", "same").lower())
@@ -88,6 +114,7 @@ class Config:
         self.mqtt_password = Path(pw_file).read_text().strip() if pw_file else env("MQTT_PASSWORD")
         self.prefix = env("MQTT_TOPIC_PREFIX", "same").rstrip("/")
         data = Path(env("SAME_DATA_DIR", "/data"))
+        self.settings_file = data / "settings.json"
         self.clip_dir = data / "clips"
         self.spool_dir = data / "spool"
         self.http_port = int(env("SAME_HTTP_PORT", "8765"))
@@ -120,6 +147,16 @@ class Receiver:
         self.clip_pct = None
         self.lock = threading.Lock()
         self.procs = []
+        self.in_message = False       # between a header and its end-of-message
+        self.planned_restart = False  # the next pipeline stop is a gain change, not a failure
+        self.gain_change = threading.Event()
+
+        saved = self._load_settings().get("gain")
+        if saved is not None and not cfg.test_input:
+            gain = normalize_gain(saved)
+            if gain:
+                cfg.gain = gain
+                log.info("using gain %s set from Home Assistant (%s)", gain, cfg.settings_file)
 
         cfg.clip_dir.mkdir(parents=True, exist_ok=True)
         cfg.spool_dir.mkdir(parents=True, exist_ok=True)
@@ -140,7 +177,63 @@ class Receiver:
             return
         log.info("MQTT connected to %s:%d", self.cfg.mqtt_host, self.cfg.mqtt_port)
         client.publish(self.cfg.topic("availability"), "online", qos=1, retain=True)
+        if not self.cfg.test_input:
+            client.message_callback_add(self.cfg.topic("set/gain"), self._on_set_gain)
+            client.subscribe(self.cfg.topic("set/gain"), qos=1)
         self.publish_status()
+
+    def _on_set_gain(self, client, userdata, msg):
+        raw = msg.payload.decode("utf-8", "replace")
+        gain = normalize_gain(raw)
+        if gain is None:
+            log.warning("ignoring gain command %r: not auto or a number of dB", raw[:20])
+            return
+        with self.lock:
+            changed = gain != self.cfg.gain
+            self.cfg.gain = gain
+        try:
+            self._save_settings({"gain": gain})
+        except OSError as exc:
+            log.error("could not save the gain to %s: %s", self.cfg.settings_file, exc)
+        if changed:
+            log.info("gain set to %s over MQTT", gain)
+            self.gain_change.set()
+        self.publish_status()
+
+    # ---- saved settings ---------------------------------------------------
+    def _load_settings(self):
+        try:
+            data = json.loads(self.cfg.settings_file.read_text())
+            return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as exc:
+            log.warning("ignoring unreadable %s: %s", self.cfg.settings_file, exc)
+            return {}
+
+    def _save_settings(self, values):
+        data = dict(self._load_settings(), **values)
+        tmp = self.cfg.settings_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data))
+        tmp.replace(self.cfg.settings_file)
+
+    def gain_change_loop(self):
+        """Restart the radio after a gain change, once no alert is being received."""
+        while not self.stop.is_set():
+            if not self.gain_change.wait(1):
+                continue
+            self.gain_change.clear()
+            deadline = time.monotonic() + GAIN_CHANGE_WAIT_S
+            if self.in_message:
+                log.info("alert in progress; the gain change waits for it to end")
+            while self.in_message and time.monotonic() < deadline and not self.stop.is_set():
+                self.stop.wait(1)
+            if self.stop.is_set():
+                return
+            src = self.procs[0] if self.procs else None
+            if src is not None and src.poll() is None:
+                self.planned_restart = True
+                src.terminate()
 
     def _on_disconnect(self, client, userdata, flags, reason, properties):
         if not self.stop.is_set():
@@ -155,6 +248,7 @@ class Receiver:
                 "frequency_mhz": self.cfg.freq_mhz,
                 "source": "file" if self.cfg.test_input else "rtl_fm",
                 "gain": self.cfg.gain,
+                "gain_options": None if self.cfg.test_input else GAIN_OPTIONS,
                 "audio_level_dbfs": self.level_dbfs,
                 "audio_clipping_pct": self.clip_pct,
                 "last_header": self.last_header,
@@ -306,8 +400,10 @@ class Receiver:
                 if line.startswith("ZCZC"):
                     self.last_header = line
                     self.last_header_at = utcnow()
+                    self.in_message = True
                 elif line.startswith("NNNN"):
                     self.last_eom_at = utcnow()
+                    self.in_message = False
 
     @staticmethod
     def _log_stream(stream, name):
@@ -353,8 +449,13 @@ class Receiver:
                 self.run_pipeline()
             except Exception:
                 log.exception("pipeline error")
+            self.in_message = False
             if self.stop.is_set():
                 break
+            if self.planned_restart:
+                self.planned_restart = False
+                log.info("restarting the radio with gain %s", self.cfg.gain)
+                continue
             with self.lock:
                 self.restarts += 1
             if time.time() - started > HEALTHY_RUN_S:
@@ -429,7 +530,7 @@ class Receiver:
         self.mqtt.connect_async(self.cfg.mqtt_host, self.cfg.mqtt_port, keepalive=60)
         self.mqtt.loop_start()
         srv = self.http_server()
-        for target in (self.spool_loop, self.housekeeping_loop, self.watchdog_loop):
+        for target in (self.spool_loop, self.housekeeping_loop, self.watchdog_loop, self.gain_change_loop):
             threading.Thread(target=target, daemon=True).start()
         pipeline = threading.Thread(target=self.pipeline_loop, daemon=True)
         pipeline.start()

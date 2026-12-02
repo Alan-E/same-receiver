@@ -28,7 +28,7 @@ podman run --rm --device /dev/bus/usb localhost/same-receiver:latest scan_noaa 3
 | Variable | Default | Meaning |
 |---|---|---|
 | `SAME_FREQ` | *required* | NOAA frequency, e.g. `162.400` (MHz) |
-| `SAME_GAIN` | `auto` | RTL-SDR tuner gain in dB, or `auto` |
+| `SAME_GAIN` | `auto` | RTL-SDR tuner gain in dB, or `auto`. A gain set from Home Assistant replaces it (saved in `<SAME_DATA_DIR>/settings.json`; delete that file to go back to this setting) |
 | `SAME_PPM` | `0` | Frequency correction |
 | `SAME_DEVICE` | `0` | RTL-SDR device index or serial |
 | `SAME_RECEIVER_ID` | `same` | Used in MQTT topics; one per receiver |
