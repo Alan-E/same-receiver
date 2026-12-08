@@ -198,7 +198,7 @@ Leave `SAME_GAIN=auto` for now. Save the file (in nano: Ctrl+O, Enter, Ctrl+X). 
 |---|---|---|
 | `Environment=SAME_CLIP_RETENTION_DAYS=30` | 30 days | Recordings older than this are deleted (`0` keeps them forever). Unfinished recordings left by a restart mid-alert are always removed after a day. |
 | `Environment=SAME_CLIP_MAX_SECONDS=300` | 5 minutes | The longest one recording can run, in case the station's end-of-message is missed. Real alert messages are much shorter. `0` = no limit. |
-| `Environment=SAME_CLIP_LOWPASS_HZ=4000` | 4000 Hz | Sounds above this are filtered out of recordings. The station's voice is below it; above it is only hiss, which is loud when the signal is weak. `0` = no filter. |
+| `Environment=SAME_CLIP_LOWPASS_HZ=4000` | 4000 Hz | Sounds above this are filtered out of recordings. The station's voice is below it; above it is only hiss, which is loud when the signal is weak. `0` = no filter. Recordings are saved as 48 kbps MP3 at 24 kHz (from 0.4.1), a format Amazon Echo devices can play. |
 
 **Open the clip port in the firewall** so Home Assistant can fetch the audio (Fedora uses firewalld):
 
@@ -234,7 +234,7 @@ sudo journalctl -u same-receiver -f
 Within a few seconds you should see lines like:
 
 ```
-same-receiver 0.4.0: id=same freq=162.4000M gain=auto source=rtl_fm
+same-receiver 0.4.1: id=same freq=162.4000M gain=auto source=rtl_fm
 MQTT connected to 192.168.1.10:1883
 ```
 

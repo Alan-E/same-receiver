@@ -29,6 +29,8 @@ import time
 from pathlib import Path
 
 CLIP_BITRATE_KBPS = 48
+# 24 kHz output: Alexa's SSML <audio> tag only plays 48 kbps MP3s at 16, 22.05 or 24 kHz.
+CLIP_SAMPLE_KHZ = 24
 READ_BYTES = 65536
 
 
@@ -101,7 +103,7 @@ def main():
     lame = subprocess.Popen(
         ["lame", "--quiet", "-r", "-s", "%g" % (rate / 1000.0), "--bitwidth", "16",
          "--signed", "--little-endian", "-m", "m", "-b", str(CLIP_BITRATE_KBPS),
-         *filter_args, "-", str(part)],
+         "--resample", str(CLIP_SAMPLE_KHZ), *filter_args, "-", str(part)],
         stdin=subprocess.PIPE,
     )
     state = {}

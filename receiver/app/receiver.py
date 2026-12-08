@@ -38,7 +38,7 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 # MQTT message format version; see the spec in the ha-same-alerts repo.
 SCHEMA_VERSION = 1
 RATE = 48000
